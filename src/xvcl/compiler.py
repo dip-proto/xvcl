@@ -25,7 +25,6 @@ import re
 import sys
 import textwrap
 import warnings
-from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -264,13 +263,12 @@ _QUOTE = re.compile(r"[\"']")
 _VCL_TOKEN = re.compile(r"[\w.:-]+")
 
 
-def _vcl_segments(text: str) -> Iterator[tuple[str, int, int]]:
-    """Yield (kind, start, end) for each template, string, comment and #let keyword in VCL text.
+def _vcl_segments(text: str, i: int = 0) -> Iterator[tuple[str, int, int]]:
+    """Yield (kind, start, end) for each template, string, comment and #let keyword in VCL text, from offset i.
 
     kind is "template", "string", "comment" or "let".
     VCL strings have no escapes, and a template inside a string belongs to that string.
     """
-    i = 0
     while match := _SEGMENT_START.search(text, i):
         i = match.start()
         long_string = _LONG_STRING_OPEN.match(text, i)
@@ -352,17 +350,31 @@ def _strip_vcl_comments(text: str) -> str:
     return _apply_edits(text, comments)
 
 
-def _continuation_lines(lines: list[str]) -> list[bool]:
-    """Flag each line that starts inside a block comment, long string or template from an earlier line."""
-    text = "\n".join(lines)
-    starts = list(accumulate((len(line) + 1 for line in lines[:-1]), initial=0))
-    flags = [False] * len(lines)
-    for _, start, end in _vcl_segments(text):
+class _ContinuationScanner:
+    """Tells which lines are inside a comment, long string or template from an earlier line.
+
+    Lines have to be checked in order.
+    """
+
+    def __init__(self, lines: list[str]):
+        self._text = "\n".join(lines)
+        self._starts = list(accumulate((len(line) + 1 for line in lines), initial=0))
+        self.restart_at(0)
+
+    def restart_at(self, index: int) -> None:
+        """Start again from a line that isn't inside anything."""
+        self._segments = _vcl_segments(self._text, i=self._starts[index])
+        self._segment = next(self._segments, None)
+
+    def is_continuation(self, index: int) -> bool:
+        line_start = self._starts[index]
+        while self._segment and self._segment[2] <= line_start:
+            self._segment = next(self._segments, None)
+        if not self._segment:
+            return False
+        start = self._segment[1]
         # Short strings can't span lines, and an unclosed one must not swallow the rest of the file.
-        if text[start] in "{/":
-            for index in range(bisect_right(starts, start), bisect_left(starts, end)):
-                flags[index] = True
-    return flags
+        return start < line_start and self._text[start] in "{/"
 
 
 def _vcl_token_spans(text: str) -> list[tuple[int, int]]:
@@ -417,11 +429,14 @@ def _apply_edits(text: str, edits: list[tuple[int, int, str]]) -> str:
     return "".join(result)
 
 
-def _replace_vcl_identifiers(text: str, replacements: dict[str, str]) -> str:
-    """Replace bare VCL identifiers, all in one pass, without touching strings, comments or variables."""
+def _replace_vcl_identifiers(text: str, replacements: dict[str, str], code: str) -> str:
+    """Replace bare VCL identifiers, all in one pass, without touching strings, comments or variables.
+
+    code is the same text with everything but VCL blanked.
+    """
     edits = [
         (start, end, replacements[text[start:end]])
-        for start, end in _vcl_token_spans(text)
+        for start, end in _vcl_token_spans(code)
         if text[start:end] in replacements
     ]
     return _apply_edits(text, edits)
@@ -1509,7 +1524,7 @@ class XVCLCompiler:
                 body = lines[i + 1 : enddef_idx]
 
                 # Check for missing return statement
-                code = _vcl_code_view("\n".join(body))
+                code = _vcl_code_view(self._blank_python_directives(body))
                 # "#let return ..." is a variable, not a return.
                 has_return = any(
                     not re.search(r"(?m)^[ \t]*#let\s+\Z", "\n".join(body)[: match.start()])
@@ -1693,7 +1708,9 @@ class XVCLCompiler:
         # Replacing them in the whole body keeps multi-line strings and comments intact.
         # The body is then cut back into its entries, so multi-line directives stay joined.
         processed_body = _replace_vcl_identifiers(
-            "\n".join(func.body), {name: f"var.{name}" for name, _ in func.params}
+            "\n".join(func.body),
+            {name: f"var.{name}" for name, _ in func.params},
+            code=self._blank_python_directives(func.body),
         )
         body_lines = _split_like(processed_body, func.body)
 
@@ -1997,13 +2014,13 @@ class XVCLCompiler:
         result: list[str] = []
         first_indexes: list[int] = []
         new_prov, has_prov = self._start_provenance_pass(lines)
-        continuations = _continuation_lines(lines)
+        scanner = _ContinuationScanner(lines)
         i = 0
 
         while i < len(lines):
             line = lines[i]
 
-            if continuations[i] and result:
+            if scanner.is_continuation(i) and result:
                 result[-1] += "\n" + line
                 if has_prov:
                     new_prov[-1] = self._merged_provenance(first_indexes[-1], i)
@@ -2012,7 +2029,7 @@ class XVCLCompiler:
             first_indexes.append(i)
 
             directive = self._directive(line)
-            if directive not in ("#const", "#elif", "#for", "#if"):
+            if directive not in self._PYTHON_DIRECTIVES:
                 result.append(line)
                 self._keep_line_provenance(new_prov, has_prov, i)
                 i += 1
@@ -2042,8 +2059,23 @@ class XVCLCompiler:
             if has_prov:
                 new_prov.append(self._merged_provenance(first_line_idx, i - 1))
 
+            # Python can look like the start of a VCL string, so ignore the lines above.
+            if i > first_line_idx + 1:
+                scanner.restart_at(i)
+
         self._finish_provenance_pass(new_prov, has_prov)
         return result
+
+    _PYTHON_DIRECTIVES = ("#const", "#elif", "#for", "#if")
+
+    def _blank_python_directives(self, entries: list[str]) -> str:
+        """Join entries, with the directives that contain Python blanked."""
+        return "\n".join(
+            _NOT_NEWLINE.sub(" ", entry)
+            if self._directive(entry) in self._PYTHON_DIRECTIVES
+            else entry
+            for entry in entries
+        )
 
     def _join_multiline_function_calls(self, lines: list[str]) -> list[str]:
         """
@@ -2054,7 +2086,7 @@ class XVCLCompiler:
         new_prov, has_prov = self._start_provenance_pass(lines)
 
         # Masked as a whole, since strings and comments can span lines.
-        code = _vcl_code_view("\n".join(lines))
+        code = _vcl_code_view(self._blank_python_directives(lines))
         masked_lines = _split_like(code, lines)
         i = 0
 

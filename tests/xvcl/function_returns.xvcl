@@ -33,3 +33,14 @@ sub vcl_recv {
 
     set var.result = normalize("left,right");
 }
+
+// The "value" in the list and in the header name aren't the parameter
+#def header_names(value STRING) -> STRING
+#for i in [
+    value for value in range(1)
+]
+    set req.http.X-{{i}}-value = value;
+#endfor
+    // No need for a #let
+    return value;
+#enddef
