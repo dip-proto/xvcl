@@ -249,15 +249,12 @@ def _template_end(text: str, start: int) -> Optional[int]:
 
 def _find_outside_templates(text: str, needle: str, start: int) -> int:
     """Like str.find, but skips template expressions, whose text is Python and not VCL."""
-    while True:
-        pos = text.find(needle, start)
-        template = text.find("{{", start)
-        if pos == -1 or template == -1 or pos < template:
-            return pos
-        end = _template_end(text, template)
-        if end is None:
+    while (pos := text.find(needle, start)) != -1:
+        template = text.find("{{", start, pos)
+        if template == -1 or (end := _template_end(text, template)) is None:
             return pos
         start = end
+    return -1
 
 
 _SEGMENT_START = re.compile(r"[{/#\"']")
