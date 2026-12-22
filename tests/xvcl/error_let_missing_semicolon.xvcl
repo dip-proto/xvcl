@@ -1,0 +1,4 @@
+// ERROR: Invalid #let syntax
+// ERROR-AT: 3
+#let text STRING = "a;b"
+set req.http.X = var.text;

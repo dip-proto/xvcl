@@ -14,3 +14,6 @@ sub vcl_recv {
     // Macros expand first, so their placeholders are filled in too
     #let area INTEGER = square(3);
 }
+
+#let small STRING = "{{0.00001}}";
+#let kept STRING = "a"; set req.http.X = "b";

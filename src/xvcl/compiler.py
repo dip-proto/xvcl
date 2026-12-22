@@ -264,10 +264,10 @@ _QUOTE = re.compile(r"[\"']")
 _VCL_TOKEN = re.compile(r"[\w.:-]+")
 
 
-def _vcl_segments(text: str, let_is_code: bool = False) -> Iterator[tuple[str, int, int]]:
-    """Yield (kind, start, end) for each template, string and comment in VCL text.
+def _vcl_segments(text: str) -> Iterator[tuple[str, int, int]]:
+    """Yield (kind, start, end) for each template, string, comment and #let keyword in VCL text.
 
-    kind is "template", "string" or "comment".
+    kind is "template", "string", "comment" or "let".
     VCL strings have no escapes, and a template inside a string belongs to that string.
     """
     i = 0
@@ -285,9 +285,14 @@ def _vcl_segments(text: str, let_is_code: bool = False) -> Iterator[tuple[str, i
             kind = "comment"
             end = text.find("*/", i + 2)
             end = len(text) if end == -1 else end + 2
-        elif text.startswith("//", i) or (
-            text[i] == "#" and not (let_is_code and text.startswith("#let ", i))
+        elif (
+            text.startswith("#let", i)
+            and not text[i + 4 : i + 5].strip()
+            and not text[text.rfind("\n", 0, i) + 1 : i].strip()
         ):
+            kind = "let"
+            end = i + 4
+        elif text[i] == "#" or text.startswith("//", i):
             kind = "comment"
             end = text.find("\n", i)
             end = len(text) if end == -1 else end
@@ -367,7 +372,7 @@ def _vcl_token_spans(text: str) -> list[tuple[int, int]]:
     """
     spans: list[tuple[int, int]] = []
     cursor = 0
-    for _, start, end in _vcl_segments(text, let_is_code=True):
+    for _, start, end in _vcl_segments(text):
         spans.extend(token.span() for token in _VCL_TOKEN.finditer(text, cursor, start))
         cursor = end
     spans.extend(token.span() for token in _VCL_TOKEN.finditer(text, cursor))
@@ -1504,7 +1509,12 @@ class XVCLCompiler:
                 body = lines[i + 1 : enddef_idx]
 
                 # Check for missing return statement
-                has_return = self._RETURN_KEYWORD.search(_vcl_code_view("\n".join(body)))
+                code = _vcl_code_view("\n".join(body))
+                # "#let return ..." is a variable, not a return.
+                has_return = any(
+                    not re.search(r"(?m)^[ \t]*#let\s+\Z", "\n".join(body)[: match.start()])
+                    for match in self._RETURN_KEYWORD.finditer(code)
+                )
                 if return_type and not has_return:
                     ret_desc = (
                         f"({', '.join(return_type)})"
@@ -1902,22 +1912,26 @@ class XVCLCompiler:
         # Macros expand before templates, as on ordinary lines, so placeholders from macro bodies get filled in.
         # Only the part after "#let" is expanded, since the whole line would look like a comment.
         indent, _, rest = line.partition("#let")
-        line = self._substitute_expressions(f"{indent}#let{self._expand_macros(rest)}", context)
+        rest = self._substitute_expressions(self._expand_macros(rest), context)
 
         # Match: #let name TYPE = expression;
-        match = re.match(r"(\s*)#let\s+(\w+)\s+(\w+)\s*=\s*(.+);", line, flags=re.DOTALL)
-        if not match:
+        match = re.match(r"\s+(\w+)\s+(\w+)\s*=\s*", rest)
+        start = match.end() if match else 0
+        end = _find_top_level(_vcl_code_view(rest), start, ";")
+        expression = rest[start:end].strip()
+        if not match or end is None or not expression:
             raise self.make_error(
-                f"Invalid #let syntax: {line.strip()}",
+                f"Invalid #let syntax: {indent.strip()}#let{rest.rstrip()}",
                 rule="invalid-let",
                 help="expected '#let name TYPE = expression;'",
                 notes=["example: #let count INTEGER = 0;"],
             )
 
-        indent = match.group(1)
-        var_name = match.group(2)
-        var_type = match.group(3)
-        expression = match.group(4)
+        var_name = match.group(1)
+        var_type = match.group(2)
+        after = rest[end + 1 :].rstrip()
+        if self._current_function:
+            after = self._rewrite_value_returns(after, self._current_function, context)
 
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", var_name):
             raise self.make_error(
@@ -1935,7 +1949,7 @@ class XVCLCompiler:
         self.output.append(f"{indent}declare local var.{var_name} {var_type};")
 
         # Generate set statement and process any function calls in the expression
-        set_statement = f"{indent}set var.{var_name} = {expression};"
+        set_statement = f"{indent}set var.{var_name} = {expression};{after}"
         processed_set = self._process_function_calls(set_statement)
 
         # The processed_set might be multi-line if it contains function calls
@@ -1976,7 +1990,7 @@ class XVCLCompiler:
     def _join_multiline_directives(self, lines: list[str]) -> list[str]:
         """
         Join lines that belong together into single entries.
-        That's #const, #for, #if, #elif, and #let when their expression spans multiple lines, such as multi-line arrays.
+        That's #const, #for, #if and #elif when their expression spans multiple lines, such as multi-line arrays.
         It's also every line of a multi-line comment, long string or template, so that text in there is never read as a directive.
         Also updates self._line_provenance to track the first physical line of each join.
         """
@@ -1998,7 +2012,7 @@ class XVCLCompiler:
             first_indexes.append(i)
 
             directive = self._directive(line)
-            if directive not in ("#const", "#elif", "#for", "#if", "#let"):
+            if directive not in ("#const", "#elif", "#for", "#if"):
                 result.append(line)
                 self._keep_line_provenance(new_prov, has_prov, i)
                 i += 1
@@ -2040,7 +2054,8 @@ class XVCLCompiler:
         new_prov, has_prov = self._start_provenance_pass(lines)
 
         # Masked as a whole, since strings and comments can span lines.
-        masked_lines = _split_like(_mask_vcl_opaque("\n".join(lines)), lines)
+        code = _vcl_code_view("\n".join(lines))
+        masked_lines = _split_like(code, lines)
         i = 0
 
         while i < len(lines):

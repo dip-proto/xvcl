@@ -13,3 +13,8 @@ sub vcl_recv {
     declare local var.area INTEGER;
     set var.area = 9;
 }
+
+declare local var.small STRING;
+set var.small = "1e-05";
+declare local var.kept STRING;
+set var.kept = "a"; set req.http.X = "b";
