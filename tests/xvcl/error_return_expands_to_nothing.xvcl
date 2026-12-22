@@ -1,0 +1,5 @@
+// ERROR: Function 'policy' expects 2 return values, got 0
+// ERROR-AT: 4
+#def policy() -> (STRING, STRING)
+    return {{""}};
+#enddef

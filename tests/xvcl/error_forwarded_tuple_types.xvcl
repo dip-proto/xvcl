@@ -1,0 +1,8 @@
+// ERROR: Function 'outer' can't return the result of 'inner'
+// ERROR-AT: 7
+#def inner() -> (STRING, BOOL)
+    return "a", true;
+#enddef
+#def outer() -> (INTEGER, BOOL)
+    return inner();
+#enddef

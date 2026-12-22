@@ -1838,16 +1838,36 @@ class XVCLCompiler:
             if func.is_tuple_return():
                 # Expand templates first, since one may produce several values.
                 exprs = self._parse_macro_args(self._substitute_expressions(expressions, context))
-                if len(exprs) != len(return_types):
+                if not all(exprs):
+                    raise self.make_error(
+                        f"Function '{func.name}' returns an empty value",
+                        rule="empty-return-value",
+                        help="remove the extra comma or fill in the missing value",
+                    )
+                call = self._CALL_PATTERN.match(exprs[0]) if len(exprs) == 1 else None
+                callee = self.functions.get(call.group(1)) if call else None
+                if callee and callee.is_tuple_return():
+                    if callee.return_type != return_types:
+                        raise self.make_error(
+                            f"Function '{func.name}' can't return the result of '{callee.name}', whose types are different",
+                            rule="return-type-mismatch",
+                            help=f"'{callee.name}' returns ({', '.join(callee.return_type)}), but ({', '.join(return_types)}) is expected",
+                        )
+                    results = ", ".join(
+                        f"var.return_value{idx}" for idx in range(len(return_types))
+                    )
+                    statements = [f"set {results} = {exprs[0]};"]
+                elif len(exprs) == len(return_types):
+                    statements = [
+                        f"set var.return_value{idx} = {expr};" for idx, expr in enumerate(exprs)
+                    ]
+                else:
                     raise self.make_error(
                         f"Function '{func.name}' expects {len(return_types)} return values, got {len(exprs)}",
                         rule="return-expr-count",
                         help=f"return statement must have exactly {len(return_types)} comma-separated expressions",
                         notes=[f"return type is ({', '.join(return_types)})"],
                     )
-                statements = [
-                    f"set var.return_value{idx} = {expr};" for idx, expr in enumerate(exprs)
-                ]
                 for idx, ret_type in enumerate(return_types):
                     statements.extend(
                         self._to_global_conversion_lines(

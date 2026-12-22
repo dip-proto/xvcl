@@ -1,0 +1,6 @@
+// ERROR: Function 'pair' returns an empty value
+// ERROR-AT: 4
+#def pair(a STRING) -> (STRING, STRING)
+    return , a;
+#enddef
+set req.http.X, req.http.Y = pair("a");
