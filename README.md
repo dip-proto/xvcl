@@ -831,6 +831,7 @@ These headers are removed right after they're read, so they never reach the orig
 - Parameters and return values can be `STRING`, `INTEGER` or `BOOL`.
   `FLOAT` isn't supported, because VCL rounds it to three decimals when it becomes a string.
 - A function can't be named after a VCL keyword or builtin function, like `add`, `log`, `if`, `now` or `regsub`.
+- Parameter names ignore case, so a function can't have both `a` and `A`.
 
 **Why use functions?**
 

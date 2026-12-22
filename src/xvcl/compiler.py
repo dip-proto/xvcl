@@ -1454,11 +1454,12 @@ class XVCLCompiler:
                             rule="invalid-function-param",
                             help="parameter names must be VCL identifiers",
                         )
-                    if param_name in seen_params:
+                    # Parameters are sent as headers, which ignore case.
+                    if param_name.lower() in seen_params:
                         raise self.make_error(
                             f"Function '{name}' has duplicate parameter '{param_name}'",
                             rule="duplicate-function-param",
-                            help="give every function parameter a unique name",
+                            help="give every function parameter a unique name, not just a different case",
                         )
                     if param_name == "return_value" or re.fullmatch(r"return_value\d+", param_name):
                         raise self.make_error(
@@ -1466,7 +1467,7 @@ class XVCLCompiler:
                             rule="reserved-function-param",
                             help="rename the parameter",
                         )
-                    seen_params.add(param_name)
+                    seen_params.add(param_name.lower())
 
                 if isinstance(return_type, list) and not return_type:
                     raise self.make_error(

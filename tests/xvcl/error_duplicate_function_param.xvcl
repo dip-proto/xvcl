@@ -1,4 +1,4 @@
-// ERROR: Function 'duplicate' has duplicate parameter 'value'
-#def duplicate(value STRING, value STRING) -> STRING
+// ERROR: Function 'duplicate' has duplicate parameter 'Value'
+#def duplicate(value STRING, Value STRING) -> STRING
     return value;
 #enddef
