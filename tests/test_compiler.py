@@ -4,6 +4,7 @@ Tests for the xvcl compiler.
 Run with: pytest tests/ -v
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -173,6 +174,16 @@ class TestCLI:
         assert result.returncode == 0, result.stderr
         output = (tmp_path / "main.vcl").read_bytes().decode()
         assert output.strip() == 'set req.http.X = "\u00e91";'
+
+    def test_json_errors_are_only_json(self, tmp_path: Path):
+        """Python warns about "\\.", but that must not be mixed with the JSON."""
+        source_file = tmp_path / "main.xvcl"
+        source_file.write_text('#const UNUSED = "^www\\."\n')
+
+        result = self.run_cli(source_file, "--error-format", "json", PYTHONWARNINGS="default")
+
+        assert result.returncode == 0
+        assert json.loads(result.stderr)["diagnostics"][0]["rule"] == "unused-const"
 
 
 FALCO_DIR = XVCL_DIR / "falco"

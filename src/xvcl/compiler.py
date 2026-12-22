@@ -24,6 +24,7 @@ import os
 import re
 import sys
 import textwrap
+import warnings
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
@@ -2757,6 +2758,8 @@ Example:
     # Not every terminal can print the check mark.
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(errors="replace")
+    if use_json:  # Python warnings would break the JSON output
+        warnings.simplefilter("ignore")
 
     try:
         compiler = XVCLCompiler(
@@ -2765,15 +2768,15 @@ Example:
         compiler.process_file(args.input, output_path)
 
         # Report any warnings
-        warnings = [d for d in compiler.diagnostics if d.severity == "warning"]
-        if warnings:
+        unused = [d for d in compiler.diagnostics if d.severity == "warning"]
+        if unused:
             if use_json:
                 print(
-                    json.dumps({"diagnostics": [d.to_json() for d in warnings]}, indent=2),
+                    json.dumps({"diagnostics": [d.to_json() for d in unused]}, indent=2),
                     file=sys.stderr,
                 )
             else:
-                for w in warnings:
+                for w in unused:
                     print(w.format_text(use_colors=use_colors), file=sys.stderr)
 
         print(
