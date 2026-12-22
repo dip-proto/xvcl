@@ -260,7 +260,8 @@ _SEGMENT_START = re.compile(r"[{/#\"']")
 _LONG_STRING_OPEN = re.compile(r'\{([A-Za-z0-9_]*)"')
 _NOT_NEWLINE = re.compile(r"[^\n]")
 _QUOTE = re.compile(r"[\"']")
-_VCL_TOKEN = re.compile(r"[\w.:-]+")
+# "-x" is minus x, but "X-{{i}}-x" is a single name.
+_VCL_TOKEN = re.compile(r"(?<=\}\})-[\w.:-]*|[\w.:][\w.:-]*")
 
 
 def _vcl_segments(text: str, i: int = 0) -> Iterator[tuple[str, int, int]]:
