@@ -34,6 +34,13 @@ sub vcl_recv {
     set var.result = normalize("left,right");
 }
 
+#def leave(value STRING) -> STRING
+    if (value) {
+        return (pass);
+    }
+    return value;
+#enddef
+
 // The "value" in the list and in the header name aren't the parameter
 #def header_names(value STRING) -> STRING
 #for i in [

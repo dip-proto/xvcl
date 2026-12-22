@@ -1814,10 +1814,26 @@ class XVCLCompiler:
         edits: list[tuple[int, int, str]] = []
 
         for match in self._RETURN_KEYWORD.finditer(code):
+            if self._RETURN_ACTION.match(code, match.end()):
+                continue
             end = _find_top_level(code, match.end(), ";")
-            expressions = _strip_vcl_comments(text[match.end() : end]).strip() if end else ""
+            if end is None:
+                # The ";" may come later, after a directive.
+                if not _strip_vcl_comments(text[match.end() :]).strip():
+                    continue
+                raise self.make_error(
+                    f"This return in function '{func.name}' has no ';' at the end",
+                    rule="unterminated-return",
+                    help="write 'return <expression>;', without directives in the middle",
+                )
+            expressions = _strip_vcl_comments(text[match.end() : end]).strip()
             if not expressions:
                 continue
+            # VCL only accepts parentheses around conditions.
+            if return_types != ["BOOL"] and expressions.startswith("("):
+                inner = _vcl_code_view(expressions)
+                if _find_top_level(inner, 1, ")") == len(inner) - 1:
+                    expressions = expressions[1:-1].strip()
 
             if func.is_tuple_return():
                 # Expand templates first, since one may produce several values.
@@ -1853,7 +1869,6 @@ class XVCLCompiler:
             else:
                 indent = text[line_start : match.start()]
                 replacement = f"\n{indent}".join(statements)
-            assert end is not None
             edits.append((match.start(), end + 1, replacement))
 
         return _apply_edits(text, edits)
@@ -2133,7 +2148,7 @@ class XVCLCompiler:
 
     def _join_multiline_function_calls(self, lines: list[str]) -> list[str]:
         """
-        Join multi-line function calls into single lines.
+        Join the lines of multi-line function calls and returns, and of a set with its value on the next line.
         Also updates self._line_provenance.
         """
         result = []
@@ -2148,31 +2163,33 @@ class XVCLCompiler:
             line = lines[i]
             masked_line = masked_lines[i]
 
-            # Check if this line contains an opening parenthesis
-            if "(" not in masked_line:
-                result.append(line)
-                self._keep_line_provenance(new_prov, has_prov, i)
-                i += 1
-                continue
-
             paren_depth = masked_line.count("(") - masked_line.count(")")
+            # A return can go on for several lines, and the value of a set can be on the next one.
+            open_match = self._OPEN_STATEMENT.search(masked_line)
+            open_statement = open_match is not None and (
+                open_match.group(1) == "return" or _strip_vcl_comments(line).rstrip().endswith("=")
+            )
 
-            if paren_depth == 0:
-                # Balanced on this line, no joining needed
+            if paren_depth == 0 and not open_statement:
                 result.append(line)
                 self._keep_line_provenance(new_prov, has_prov, i)
                 i += 1
                 continue
 
-            # Unbalanced - need to join with following lines
             first_line_idx = i
             accumulated = [line]
             i += 1
 
-            # A directive inside the parentheses must still run as a directive.
-            while i < len(lines) and paren_depth > 0 and not self._directive(lines[i]):
+            # Directives in the middle still have to run.
+            while (
+                i < len(lines)
+                and (paren_depth > 0 or open_statement)
+                and not self._directive(lines[i])
+            ):
                 accumulated.append(lines[i])
                 paren_depth += masked_lines[i].count("(") - masked_lines[i].count(")")
+                if open_statement:
+                    open_statement = not re.search(r"[;{}]", masked_lines[i])
                 i += 1
 
             # Keep physical newlines. The call parser accepts whitespace, while
@@ -2191,7 +2208,12 @@ class XVCLCompiler:
     )
     _NAME_BOUNDARY = r"(?<![\w.:-])"
     _CALL_PATTERN = re.compile(r"(?<![\w.])(\w+)\s*\(")
-    _RETURN_KEYWORD = re.compile(_NAME_BOUNDARY + r"return(?=\s)")
+    _RETURN_KEYWORD = re.compile(_NAME_BOUNDARY + r"return(?=[\s(]|$)")
+    # return(pass) and others are VCL actions, not function results.
+    _RETURN_ACTION = re.compile(
+        r"\s*\(\s*(?:deliver|deliver_stale|error|fetch|hash|hit_for_pass|lookup|pass|pipe|restart|upgrade)\s*\)\s*;"
+    )
+    _OPEN_STATEMENT = re.compile(_NAME_BOUNDARY + r"(set|return)(?:\s[^;{}]*)?$")
     _BARE_RETURN_AT_END = re.compile(_NAME_BOUNDARY + r"return\s*;$")
     _SPACES_THEN_SEMICOLON = re.compile(r"\s*;")
 

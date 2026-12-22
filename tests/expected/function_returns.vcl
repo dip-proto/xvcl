@@ -25,6 +25,7 @@ sub vcl_recv {
     unset req.http.X-Func-normalize-Return;
 }
 
+
 // The "value" in the list and in the header name aren't the parameter
 
 // Function: choose
@@ -90,6 +91,25 @@ sub normalize {
         ";"
     );
     set req.http.X-Func-normalize-Return = var.return_value;
+    return;
+}
+
+// Function: leave
+//@recv, hash, hit, miss, pass, fetch, error, deliver, log
+sub leave {
+
+  declare local var.value STRING;
+
+  set var.value = req.http.X-Func-leave-value;
+  unset req.http.X-Func-leave-value;
+
+  declare local var.return_value STRING;
+
+    if (var.value) {
+        return (pass);
+    }
+    set var.return_value = var.value;
+    set req.http.X-Func-leave-Return = var.return_value;
     return;
 }
 

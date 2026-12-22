@@ -1,0 +1,6 @@
+// ERROR: This return in function 'name' has no ';' at the end
+// ERROR-AT: 4
+#def name(a STRING) -> STRING
+    return "x"
+#enddef
+set req.http.X = name("a");
