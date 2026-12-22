@@ -1,0 +1,139 @@
+// Falco test: less common ways to write statements
+#const LIMITS = {
+    "small": {"max": 1},
+    "large": {"max": 2},
+}
+#const NAMES = enumerate(["a", "b"])
+
+#inline quoted(value)
+"<" value ">" // the end
+#endinline
+
+#inline negated(value)
+-value
+#endinline
+
+#inline half(value, unit)
+value // unit
+#endinline
+
+#inline first(list)
+list[0]
+#endinline
+
+#def describe(input STRING, count	INTEGER) -> STRING // like f(x) -> (y)
+    #let	copy STRING = input;
+#for limit in [
+    {"max": 7},
+]
+    if (count == {{limit["max"]}}) {
+        return("seven");
+    }
+#endfor
+    declare local var.minus INTEGER;
+    set var.minus = -count;
+    return var.copy
+        ":"
+        var.minus;
+#enddef
+
+#def is_small(count INTEGER) -> BOOL
+    if (count > 5) {
+        return(false);
+    }
+    return (count < 3);
+#enddef
+
+#def swap(left STRING, right STRING) -> (STRING, STRING)
+    return (right, left);
+#enddef
+
+#inline number(value)
+{{value}}
+#endinline
+
+#def swap_again(let STRING, right STRING) -> (STRING, STRING)
+    #let copy STRING = let; return swap(var.copy, right);
+#enddef
+
+#def early() -> STRING
+    if (req.http.X-Early) {
+        set req.http.X-Func-early-Return = "first";
+        return
+#if True
+        ;
+#endif
+    }
+    return "fallback";
+#enddef
+
+sub vcl_recv {
+    #FASTLY recv
+
+    #let slashes STRING = std.replaceall("a\b", "\", "/"); // not a smile (
+#if False
+    set req.http.X-Slashes = "never";
+#endif
+    set req.http.X-Slashes = var.slashes;
+
+    #let block STRING = {"one (
+two"};
+#if False
+    set req.http.X-Block = "never";
+#endif
+    set req.http.X-Block = if(var.block ~ "\(\s+two$", "both lines", "cut");
+
+    if (req.http.X-Slashes) {
+        #let inside STRING = "a;b"; set req.http.X-Inside = var.inside; }
+
+    declare local var.text STRING;
+    set var.text =
+        describe("x", 3);
+    set req.http.X-Describe = var.text;
+    set var.text = describe("x", 7);
+    set req.http.X-Seven = var.text;
+
+    declare local var.flag BOOL;
+    set var.flag = is_small(2);
+    set req.http.X-Small = if(var.flag, "yes", "no");
+    set var.flag = is_small(9);
+    set req.http.X-Big = if(var.flag, "yes", "no");
+
+    declare local var.left STRING;
+    declare local var.right STRING;
+    set var.left, var.right = swap_again("l", "r");
+    set req.http.X-Swap = var.left var.right;
+
+    set req.http.X-Quoted = quoted(
+        "q" // the value
+    );
+
+    set req.http.X-Early = "1";
+    set var.text = early();
+    set req.http.X-Early = var.text;
+
+    declare local var.number INTEGER;
+    set var.number = number(8 // 2
+    );
+    set req.http.X-Floor = var.number;
+    set var.number = 4;
+    set var.number = negated(var.number);
+    set req.http.X-Negated = var.number;
+    set var.number = {{half(7 // 1, 2)}};
+    set req.http.X-Half = var.number;
+    set var.number = {{first([8, 9])}};
+    set req.http.X-First = var.number;
+    set var.number = {{
+        LIMITS["large"]["max"]
+    }};
+    set req.http.X-Limit = var.number;
+
+#for i, name in NAMES
+    set req.http.X-Name-{{i}} = "{{name}}";
+#endfor
+#for i, name in NAMES
+    set req.http.X-Second-{{i}} = "{{name}}";
+#endfor
+
+    return(lookup);
+}
