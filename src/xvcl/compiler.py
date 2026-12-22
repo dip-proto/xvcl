@@ -1281,7 +1281,7 @@ class XVCLCompiler:
             candidate = os.path.realpath(os.path.join(root, include_path))
             if os.path.commonpath([root, candidate]) != root:
                 return None
-            if os.path.exists(candidate):
+            if os.path.exists(candidate) and not os.path.isdir(candidate):
                 return candidate
             return None
 

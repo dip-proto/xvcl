@@ -185,6 +185,19 @@ class TestCLI:
         assert result.returncode == 0
         assert json.loads(result.stderr)["diagnostics"][0]["rule"] == "unused-const"
 
+    def test_include_skips_directories(self, tmp_path: Path):
+        """A directory can't be included, so keep looking for a file."""
+        (tmp_path / "backends").mkdir()
+        (tmp_path / "lib").mkdir()
+        (tmp_path / "lib" / "backends").write_text("sub included {\n}\n")
+        source_file = tmp_path / "main.xvcl"
+        source_file.write_text('#include "backends"\n')
+
+        result = self.run_cli(source_file, "-I", str(tmp_path / "lib"))
+
+        assert result.returncode == 0, result.stderr
+        assert "sub included" in (tmp_path / "main.vcl").read_text()
+
 
 FALCO_DIR = XVCL_DIR / "falco"
 
