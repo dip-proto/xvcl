@@ -17,3 +17,11 @@ sub vcl_recv {
 
 #let small STRING = "{{0.00001}}";
 #let kept STRING = "a"; set req.http.X = "b";
+
+// The delimiters of this string come from templates, so its text isn't a call
+#def cache_ttl() -> STRING
+    return "60";
+#enddef
+synthetic {{'{"'}}
+see {{"cache_ttl()"}}
+{{'"}'}};

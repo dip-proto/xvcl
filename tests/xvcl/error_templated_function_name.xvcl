@@ -1,0 +1,7 @@
+// ERROR: Function 'fruit' can only be called as
+// ERROR-AT: 7
+#const NAME = "fruit"
+#def fruit() -> STRING
+    return "apple";
+#enddef
+set req.http.X = {{NAME}}();

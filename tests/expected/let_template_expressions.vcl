@@ -18,3 +18,19 @@ declare local var.small STRING;
 set var.small = "1e-05";
 declare local var.kept STRING;
 set var.kept = "a"; set req.http.X = "b";
+
+// The delimiters of this string come from templates, so its text isn't a call
+synthetic {"
+see cache_ttl()
+"};
+
+// Function: cache_ttl
+//@recv, hash, hit, miss, pass, fetch, error, deliver, log
+sub cache_ttl {
+
+  declare local var.return_value STRING;
+
+    set var.return_value = "60";
+    set req.http.X-Func-cache_ttl-Return = var.return_value;
+    return;
+}

@@ -1971,7 +1971,10 @@ class XVCLCompiler:
                 if function is not None:
                     line = self._rewrite_value_returns(self._expand_macros(line), function, context)
                 processed_line = self._process_function_calls(line, expand_macros=function is None)
+                templated_call = self._TEMPLATED_CALL.search(processed_line)
                 processed_line = self._substitute_expressions(processed_line, context)
+                if templated_call:
+                    self._reject_leftover_call(processed_line)
                 self.output.append(processed_line)
                 # Track VCL declarations for duplicate detection, skipping commented-out ones.
                 code = ""
@@ -2235,6 +2238,7 @@ class XVCLCompiler:
     )
     _OPEN_STATEMENT = re.compile(_NAME_BOUNDARY + r"(set|return)(?:\s[^;{}]*)?$")
     _BARE_RETURN_AT_END = re.compile(_NAME_BOUNDARY + r"return\s*;$")
+    _TEMPLATED_CALL = re.compile(r"\}\}\w*\s*\(")
     _SPACES_THEN_SEMICOLON = re.compile(r"\s*;")
 
     def _parse_set_function_call(
@@ -2297,6 +2301,16 @@ class XVCLCompiler:
                 return match.group(1)
         return None
 
+    def _reject_leftover_call(self, line: str) -> None:
+        """Raise if there is still a call to an xvcl function, which VCL doesn't know about."""
+        leftover = self._find_function_call(line)
+        if leftover:
+            raise self.make_error(
+                f"Function '{leftover}' can only be called as 'set VAR = {leftover}(...);'",
+                rule="unsupported-function-call",
+                help="assign the result to a variable first, then use the variable",
+            )
+
     def _process_function_calls(self, line: str, expand_macros: bool = True) -> str:
         """Replace function calls with VCL subroutine calls using globals."""
         if expand_macros:
@@ -2305,13 +2319,7 @@ class XVCLCompiler:
         parsed = self._parse_set_function_call(line)
         if not parsed:
             # Anything left would reach the VCL output as a call to an unknown function.
-            leftover = self._find_function_call(line)
-            if leftover:
-                raise self.make_error(
-                    f"Function '{leftover}' can only be called as 'set VAR = {leftover}(...);'",
-                    rule="unsupported-function-call",
-                    help="assign the result to a variable first, then use the variable",
-                )
+            self._reject_leftover_call(line)
             return line
 
         before, indent, result_vars, operator, func_name, args, suffix = parsed
