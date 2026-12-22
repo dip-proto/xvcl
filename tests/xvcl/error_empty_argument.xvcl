@@ -1,0 +1,6 @@
+// ERROR: Empty argument in the call to 'join'
+// ERROR-AT: 6
+#def join(a STRING, b STRING) -> STRING
+    return a;
+#enddef
+set req.http.X = join("a", );

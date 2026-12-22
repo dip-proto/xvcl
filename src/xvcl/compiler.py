@@ -2363,6 +2363,13 @@ class XVCLCompiler:
 
         self._check_func_arg_count(func, args)
 
+        if not all(args):
+            raise self.make_error(
+                f"Empty argument in the call to '{func_name}'",
+                rule="empty-argument",
+                help="remove the extra comma or fill in the missing value",
+            )
+
         for arg in args:
             nested = self._find_function_call(arg)
             if nested:
