@@ -4,6 +4,7 @@ Tests for the xvcl compiler.
 Run with: pytest tests/ -v
 """
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -136,7 +137,15 @@ class TestWarnings:
 
 
 class TestCLI:
-    """Tests for command-line path handling."""
+    """Tests for the command line."""
+
+    def run_cli(self, source_file: Path, *args: str, **env: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, "-m", "xvcl.compiler", str(source_file), *args],
+            capture_output=True,
+            cwd=TESTS_DIR.parent,
+            env={**os.environ, **env},
+        )
 
     def test_default_output_replaces_only_the_final_suffix(self, tmp_path: Path):
         """A .xvcl directory name must not be changed when deriving the output path."""
@@ -145,16 +154,25 @@ class TestCLI:
         source_file = source_dir / "main.xvcl"
         source_file.write_text("sub vcl_recv {\n}\n")
 
-        result = subprocess.run(
-            [sys.executable, "-m", "xvcl.compiler", str(source_file)],
-            capture_output=True,
-            text=True,
-            cwd=TESTS_DIR.parent,
-        )
+        result = self.run_cli(source_file)
 
         output_file = source_dir / "main.vcl"
-        assert result.returncode == 0, strip_ansi(result.stderr)
+        assert result.returncode == 0, result.stderr
         assert output_file.read_text().strip() == "sub vcl_recv {\n}"
+
+    def test_sources_are_utf8(self, tmp_path: Path):
+        """Files are always UTF-8, even when the terminal can't print the check mark."""
+        (tmp_path / "names.xvcl").write_bytes('\ufeff#const NAME = "\u00e9"\n'.encode())
+        source_file = tmp_path / "main.xvcl"
+        source_file.write_bytes(
+            '\ufeff#include "names.xvcl"\nset req.http.X = "{{NAME}}{{len(NAME)}}";\n'.encode()
+        )
+
+        result = self.run_cli(source_file, PYTHONUTF8="0", LC_ALL="en_US.ISO8859-1")
+
+        assert result.returncode == 0, result.stderr
+        output = (tmp_path / "main.vcl").read_bytes().decode()
+        assert output.strip() == 'set req.http.X = "\u00e91";'
 
 
 FALCO_DIR = XVCL_DIR / "falco"

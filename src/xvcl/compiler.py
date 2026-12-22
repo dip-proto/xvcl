@@ -17,6 +17,7 @@ Features:
 """
 
 import argparse
+import io
 import json
 import math
 import os
@@ -725,7 +726,7 @@ class XVCLCompiler:
         self.log_debug(f"Processing file: {input_path}")
 
         try:
-            with open(input_path) as f:
+            with open(input_path, encoding="utf-8-sig") as f:
                 template = f.read()
         except FileNotFoundError:
             raise FileNotFoundError(f"XVCL file not found: {input_path}")
@@ -736,7 +737,7 @@ class XVCLCompiler:
         result = self.process(template, input_path)
 
         try:
-            with open(output_path, "w") as f:
+            with open(output_path, "w", encoding="utf-8") as f:
                 f.write(result)
         except Exception as e:
             raise Exception(f"Error writing output file {output_path}: {e}")
@@ -1159,7 +1160,7 @@ class XVCLCompiler:
 
                 # Read and process included file
                 try:
-                    with open(resolved_path) as f:
+                    with open(resolved_path, encoding="utf-8-sig") as f:
                         included_content = f.read()
                 except Exception as e:
                     raise self.make_error(
@@ -2752,6 +2753,10 @@ Example:
     error_format = args.error_format
     use_json = error_format == "json"
     use_colors = sys.stderr.isatty()
+
+    # Not every terminal can print the check mark.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="replace")
 
     try:
         compiler = XVCLCompiler(
