@@ -24,3 +24,6 @@ set req.http.X-Commented = "kept";
 
 // A comment that starts with "#if" isn't a nested block
 set req.http.X-Debug = "off";
+
+// A condition can follow #elif without a space
+set req.http.X-Elif = "2";

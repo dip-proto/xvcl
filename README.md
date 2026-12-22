@@ -412,6 +412,8 @@ Conditionally include or exclude code based on compile-time conditions.
 
 Only the first true branch is compiled, and the conditions after it are skipped.
 
+Write `#elif`, not `#else if`.
+
 **Example 1: Environment-specific configuration**
 
 ```vcl

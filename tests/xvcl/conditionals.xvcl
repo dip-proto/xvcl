@@ -65,3 +65,12 @@ set req.http.X-Debug = "on";
 #else
 set req.http.X-Debug = "off";
 #endif
+
+// A condition can follow #elif without a space
+#if VERSION == 8
+set req.http.X-Elif = "8";
+#elif(
+    VERSION == 2
+)
+set req.http.X-Elif = "2";
+#endif

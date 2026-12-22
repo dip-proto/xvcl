@@ -2000,13 +2000,14 @@ class XVCLCompiler:
                 continue
             first_indexes.append(i)
 
-            if self._directive(line) not in ("#const", "#elif", "#for", "#if", "#let"):
+            directive = self._directive(line)
+            if directive not in ("#const", "#elif", "#for", "#if", "#let"):
                 result.append(line)
                 self._keep_line_provenance(new_prov, has_prov, i)
                 i += 1
                 continue
 
-            expression = line.lstrip().split(None, 1)[1] if len(line.split()) > 1 else ""
+            expression = line.lstrip()[len(directive) :]
             paren_depth, bracket_depth = self._count_unquoted_delimiters(expression)
             if paren_depth == 0 and bracket_depth == 0:
                 result.append(line)
@@ -2364,13 +2365,13 @@ class XVCLCompiler:
         return args
 
     _DIRECTIVE_PATTERN = re.compile(
-        r"#(const|def|elif|else|enddef|endfor|endif|endinline|for|if|include|inline|let)(?:\s|$)"
+        r"#(?:elif(?=\()|(?:const|def|elif|else|enddef|endfor|endif|endinline|for|if|include|inline|let)(?=\s|$))"
     )
 
     def _directive(self, line: str) -> Optional[str]:
         """Return the xvcl directive a line starts with, such as "#if", or None for VCL."""
         match = self._DIRECTIVE_PATTERN.match(line.strip())
-        return "#" + match.group(1) if match else None
+        return match.group(0) if match else None
 
     _VCL_DECL_PATTERN = re.compile(
         r"^[ \t]*(backend|sub|table|acl|director|penaltybox|ratecounter)\s+([\w.-]+)", re.MULTILINE
@@ -2512,6 +2513,13 @@ class XVCLCompiler:
                         rule="misplaced-else",
                         help="#else must be the last branch before #endif",
                     )
+                if re.match(r"#else\s+if\b", lines[i].strip()):
+                    self.current_line = i + 1
+                    raise self.make_error(
+                        "'#else if' would ignore its condition",
+                        rule="invalid-else",
+                        help="use '#elif CONDITION'",
+                    )
                 headers.append(i)
 
         for branch, header_idx in enumerate(headers):
@@ -2521,7 +2529,7 @@ class XVCLCompiler:
 
             if self._directive(line) != "#else":
                 keyword = "#if" if branch == 0 else "#elif"
-                match = re.match(rf"{keyword}\s+(.+)", line, flags=re.DOTALL)
+                match = re.match(rf"{keyword}\s*(.+)", line, flags=re.DOTALL)
                 if not match:
                     raise self.make_error(
                         f"Invalid {keyword} syntax: {line}",

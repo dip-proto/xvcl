@@ -1,0 +1,9 @@
+// ERROR: '#else if' would ignore its condition
+// ERROR-AT: 7
+#const A = False
+#const B = False
+#if A
+set req.http.X = "a";
+#else if B
+set req.http.X = "b";
+#endif
