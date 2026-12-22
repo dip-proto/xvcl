@@ -1549,54 +1549,28 @@ class XVCLCompiler:
         Returns: (name, [(param, type), ...], return_type)
                  return_type is str for single, List[str] for tuple
         """
-        # Try tuple return first: #def name(params) -> (TYPE1, TYPE2, ...)
-        tuple_match = re.match(r"#def\s+(\w+)\s*\((.*?)\)\s*->\s*\((.*?)\)", line)
-        if tuple_match:
-            name = tuple_match.group(1)
-            params_str = tuple_match.group(2).strip()
-            return_types_str = tuple_match.group(3).strip()
-
-            # Parse return types
-            return_types = [rt.strip() for rt in return_types_str.split(",") if rt.strip()]
-
-            # Parse parameters
-            params = []
-            if params_str:
-                for param in params_str.split(","):
-                    param = param.strip()
-                    if " " in param:
-                        param_name, param_type = param.rsplit(" ", 1)
-                        params.append((param_name.strip(), param_type.strip()))
-                    else:
-                        params.append((param, "STRING"))
-
-            # A one-element tuple is a single value, and is called like one.
-            if len(return_types) == 1:
-                return (name, params, return_types[0])
-            return (name, params, return_types)  # List for tuple return
-
-        # Try single return: #def name(params) -> TYPE
-        single_match = re.match(r"#def\s+(\w+)\s*\((.*?)\)\s*->\s*(\w+)", line)
-        if not single_match:
+        match = re.match(
+            r"#def\s+(\w+)\s*\(([^)]*)\)\s*->\s*(?:\((?P<tuple>[^)]*)\)|(?P<single>\w+))", line
+        )
+        if not match:
             return None
 
-        name = single_match.group(1)
-        params_str = single_match.group(2).strip()
-        return_type = single_match.group(3)
-
-        # Parse parameters: "param1 TYPE, param2 TYPE"
         params = []
-        if params_str:
-            for param in params_str.split(","):
-                param = param.strip()
-                if " " in param:
-                    param_name, param_type = param.rsplit(" ", 1)
-                    params.append((param_name.strip(), param_type.strip()))
-                else:
-                    # Just param name, assume STRING
-                    params.append((param, "STRING"))
+        if match.group(2).strip():
+            for param in match.group(2).split(","):
+                words = param.strip().rsplit(None, 1)
+                params.append(
+                    (words[0], words[1]) if len(words) == 2 else (param.strip(), "STRING")
+                )
 
-        return (name, params, return_type)  # str for single return
+        return_type = match.group("single")
+        if return_type is None:
+            return_type = [rt.strip() for rt in match.group("tuple").split(",") if rt.strip()]
+            # (TYPE) is the same as TYPE.
+            if len(return_type) == 1:
+                return_type = return_type[0]
+
+        return (match.group(1), params, return_type)
 
     def _check_unused_definitions(self) -> None:
         """Emit warnings for constants, macros, and functions that are defined but never used."""
