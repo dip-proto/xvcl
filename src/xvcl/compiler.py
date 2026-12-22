@@ -261,6 +261,7 @@ _LONG_STRING_OPEN = re.compile(r'\{([A-Za-z0-9_]*)"')
 _NOT_NEWLINE = re.compile(r"[^\n]")
 _QUOTE = re.compile(r"[\"']")
 # "-x" is minus x, but "X-{{i}}-x" is a single name.
+_BRACKETS_TO_PARENS = str.maketrans("[{]}", "(())")
 _VCL_TOKEN = re.compile(r"(?<=\}\})-[\w.:-]*|[\w.:][\w.:-]*")
 
 
@@ -324,6 +325,13 @@ def _blank(text: str, spans: Iterable[tuple[int, int]]) -> str:
     return "".join(parts)
 
 
+def _python_string_spans(text: str, start: int, end: int) -> Iterator[tuple[int, int]]:
+    """Yield the (start, end) of each string in the Python code between two offsets."""
+    while quote := _QUOTE.search(text, start, end):
+        start = min(end, _python_string_end(text, quote.start()))
+        yield quote.start(), start
+
+
 def _mask_vcl_opaque(text: str) -> str:
     """Blank VCL strings and comments, and the Python strings inside templates.
 
@@ -331,12 +339,10 @@ def _mask_vcl_opaque(text: str) -> str:
     """
     spans: list[tuple[int, int]] = []
     for kind, start, end in _vcl_segments(text):
-        if kind != "template":
+        if kind == "template":
+            spans.extend(_python_string_spans(text, start, end))
+        else:
             spans.append((start, end))
-            continue
-        while quote := _QUOTE.search(text, start, end):
-            start = min(end, _python_string_end(text, quote.start()))
-            spans.append((quote.start(), start))
     return _blank(text, spans)
 
 
@@ -349,6 +355,36 @@ def _strip_vcl_comments(text: str) -> str:
     """Replace each VCL comment with a space."""
     comments = [(start, end, " ") for kind, start, end in _vcl_segments(text) if kind == "comment"]
     return _apply_edits(text, comments)
+
+
+def _drop_trailing_line_comment(text: str) -> str:
+    """Remove the // or # comments at the end, so that more code can be added after the text."""
+    for kind, start, end in reversed(list(_vcl_segments(text))):
+        if kind != "comment" or text.startswith("/*", start) or text[end:].strip():
+            break
+        text = text[:start].rstrip()
+    return text
+
+
+def _python_code_view(text: str) -> str:
+    """Blank the strings of a Python expression."""
+    return _blank(text, _python_string_spans(text, 0, len(text)))
+
+
+def _split_arguments(text: str, code: str) -> list[str]:
+    """Split text on commas outside strings and brackets.
+
+    code is the same text with strings blanked.
+    """
+    code = code.translate(_BRACKETS_TO_PARENS)
+    args = []
+    start = 0
+    while (comma := _find_top_level(code, start, ",")) is not None:
+        args.append(text[start:comma].strip())
+        start = comma + 1
+    if start < len(text):
+        args.append(text[start:].strip())
+    return args
 
 
 class _ContinuationScanner:
@@ -472,8 +508,11 @@ class Macro:
             re.compile(r"\b(?:" + "|".join(map(re.escape, params)) + r")\b") if params else None
         )
 
-    def expand(self, args: list[str]) -> str:
-        """Expand macro by substituting parameters with arguments."""
+    def expand(self, args: list[str], in_template: bool = False) -> str:
+        """Expand macro by substituting parameters with arguments.
+
+        Inside {{ }}, the macro is Python and not VCL.
+        """
         if len(args) != len(self.params):
             raise ValueError(
                 f"Macro {self.name} expects {len(self.params)} arguments, got {len(args)}"
@@ -484,6 +523,17 @@ class Macro:
         substitutions = dict(zip(self.params, args))
         param_pattern = self._param_pattern
 
+        if in_template:
+            names = param_pattern.finditer(_python_code_view(self.body))
+            return _apply_edits(
+                self.body,
+                [
+                    (*name.span(), substitutions[name.group(0)])
+                    for name in names
+                    if not self.body.endswith(".", 0, name.start())
+                ],
+            )
+
         # {{param}} placeholders are Python and also work inside VCL strings, while other parameters are VCL tokens.
         # All replacements are found in the original body and applied together, so an argument is never rewritten again.
         edits = []
@@ -493,9 +543,12 @@ class Macro:
             replaced = param_pattern.sub(lambda m: substitutions[m.group(0)], expression)
             edits.append((start + 2, end - 2, replaced))
             start = self.body.find("{{", end)
+        uncommented = {
+            name: _drop_trailing_line_comment(arg) for name, arg in substitutions.items()
+        }
         for start, end in _vcl_token_spans(self.body):
             if self.body[start:end] in substitutions:
-                edits.append((start, end, substitutions[self.body[start:end]]))
+                edits.append((start, end, uncommented[self.body[start:end]]))
 
         # Expansion is textual on purpose: VCL only allows grouping in boolean expressions, so adding parentheses could break valid STRING VCL.
         return _apply_edits(self.body, edits)
@@ -2367,16 +2420,24 @@ class XVCLCompiler:
             # Extract arguments string (between parentheses)
             args_str = line[start_pos : pos - 1]
 
+            # Templates are visible in masked_line, but not in the code view.
+            in_template = (
+                "{{" in line[: match.start()] and _vcl_code_view(line)[match.start()] == " "
+            )
+
             # Parse arguments
             args = []
             if args_str.strip():
-                args = self._parse_macro_args(args_str)
+                if in_template:
+                    args = _split_arguments(args_str, _python_code_view(args_str))
+                else:
+                    args = self._parse_macro_args(args_str)
 
             # Expand the macro
             macro = self.macros[macro_name]
             self._used_macros.add(macro_name)
             try:
-                expanded = macro.expand(args)
+                expanded = macro.expand(args, in_template)
                 self.log_debug(f"Expanded macro {macro_name}({args_str}) -> {expanded}", indent=3)
             except ValueError as e:
                 raise self.make_error(
@@ -2385,6 +2446,10 @@ class XVCLCompiler:
                     help=f"macro '{macro_name}' expects {len(macro.params)} arguments: ({', '.join(macro.params)})",
                     notes=[f"defined at {macro.location}" if macro.location else ""],
                 )
+
+            # Don't let a comment at the end of the macro hide the rest of the line.
+            if not in_template and line[pos:].split("\n", 1)[0].strip():
+                expanded = _drop_trailing_line_comment(expanded)
 
             if "\n" in expanded and not line[: match.start()].strip():
                 indent = line[: match.start()]
@@ -2399,15 +2464,7 @@ class XVCLCompiler:
 
     def _parse_macro_args(self, args_str: str) -> list[str]:
         """Split call arguments on commas outside strings, comments, templates and parentheses."""
-        code = _vcl_code_view(args_str)
-        args = []
-        start = 0
-        while (comma := _find_top_level(code, start, ",")) is not None:
-            args.append(args_str[start:comma].strip())
-            start = comma + 1
-        if start < len(args_str):
-            args.append(args_str[start:].strip())
-        return args
+        return _split_arguments(args_str, _vcl_code_view(args_str))
 
     _DIRECTIVE_PATTERN = re.compile(
         r"#(?:elif(?=\()|(?:const|def|elif|else|enddef|endfor|endif|endinline|for|if|include|inline|let)(?=\s|$))"

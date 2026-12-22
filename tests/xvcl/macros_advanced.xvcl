@@ -85,3 +85,11 @@ sub vcl_recv {
     set var.n = default_ttl();
     set var.n = {{ 10-two() }};
 }
+
+#inline recv_macro()
+#FASTLY recv
+#endinline
+
+sub vcl_recv {
+    recv_macro()
+}

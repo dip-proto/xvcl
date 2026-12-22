@@ -44,3 +44,8 @@ sub vcl_recv {
     set var.n = 3600;
     set var.n = 8;
 }
+
+
+sub vcl_recv {
+    #FASTLY recv
+}
