@@ -1,4 +1,7 @@
-// ERROR: Invalid #const syntax
+// ERROR: Invalid #const syntax: #const BAD1
+// ERROR: Invalid #const syntax: #const BAD2
+// ERROR: Error evaluating constant 'BAD3'
 #const BAD1
 #const BAD2
+#const BAD3 = (10 // n for n in [0])
 #const GOOD = 42

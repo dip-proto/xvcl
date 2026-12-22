@@ -847,6 +847,9 @@ class XVCLCompiler:
         # Evaluate the expression
         try:
             value = self._evaluate_expression(value_expr, {})
+            # enumerate() and generators only work once, but a constant can be used many times.
+            if isinstance(value, Iterator):
+                value = list(value)
         except Exception as e:
             raise self.make_error(
                 f"Error evaluating constant '{name}': {e}",
@@ -2663,7 +2666,7 @@ class XVCLCompiler:
             # __builtins__ goes last so no constant or loop variable can
             # shadow it and restore access to Python builtins.
             eval_env = {**safe_globals, **self.constants, **context, "__builtins__": {}}
-            result = eval(expr, eval_env)
+            result = eval(expr.strip(), eval_env)
 
             # Track which constants were referenced (fast pre-filter before regex)
             for const_name in self.constants:
