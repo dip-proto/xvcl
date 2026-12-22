@@ -273,6 +273,8 @@ sub vcl_recv {
 }
 ```
 
+Expressions are regular Python, so only compile files you trust.
+
 **Available functions:**
 
 - `range(n)` - Generate number sequences
@@ -287,7 +289,7 @@ sub vcl_recv {
 **String formatting:**
 
 ```vcl
-#const REGION = "us-east"
+#const REGION = "us_east"
 #const INDEX = 1
 
 set req.backend = F_backend_{{REGION}}_{{INDEX}};
@@ -337,7 +339,7 @@ backend web1 {
 **Example 2: List iteration**
 
 ```vcl
-#const REGIONS = ["us-east", "us-west", "eu-west"]
+#const REGIONS = ["us", "eu", "asia"]
 
 #for region in REGIONS
 backend F_{{region}} {
@@ -414,6 +416,8 @@ Only the first true branch is compiled, and the conditions after it are skipped.
 
 Write `#elif`, not `#else if`.
 
+Conditions and loops are Python too, so comments at the end of these lines start with `#`, not `//`.
+
 **Example 1: Environment-specific configuration**
 
 ```vcl
@@ -484,7 +488,7 @@ sub vcl_recv {
   #let cache_key STRING = req.url.path + req.http.Host;
 
   set req.http.X-Timestamp = var.timestamp;
-  set req.hash += var.cache_key;
+  set req.http.X-Cache-Key = var.cache_key;
 }
 ```
 
@@ -498,7 +502,7 @@ sub vcl_recv {
   set var.cache_key = req.url.path + req.http.Host;
 
   set req.http.X-Timestamp = var.timestamp;
-  set req.hash += var.cache_key;
+  set req.http.X-Cache-Key = var.cache_key;
 }
 ```
 
@@ -558,7 +562,10 @@ backend F_{{backend}} {
 **Include path resolution:**
 
 1. Relative to the current file
-2. Relative to include paths specified with `-I`
+2. Relative to include paths specified with `-I`, or to the current directory without `-I`
+
+A path can't leave the directory it's searched in, so `../shared.xvcl` doesn't work.
+Use `-I ..` and `#include "shared.xvcl"` instead.
 
 **Run with include paths:**
 
@@ -634,7 +641,7 @@ digest.hash_md5(url + "|" + host)
 
 sub vcl_recv {
   set req.http.X-Normalized = normalize_host(req.http.Host);
-  set req.hash += cache_key(req.url, req.http.Host);
+  set req.http.X-Cache-Key = cache_key(req.url, req.http.Host);
 }
 ```
 
@@ -643,7 +650,7 @@ sub vcl_recv {
 ```vcl
 sub vcl_recv {
   set req.http.X-Normalized = std.tolower(regsub(req.http.Host, "^www\.", ""));
-  set req.hash += digest.hash_md5(req.url + "|" + req.http.Host);
+  set req.http.X-Cache-Key = digest.hash_md5(req.url + "|" + req.http.Host);
 }
 ```
 
@@ -819,7 +826,7 @@ These headers are removed right after they're read, so they never reach the orig
 
 **Function features:**
 
-- **Type safety:** Parameters and returns are type-checked
+- **Declared types:** Parameters and returns have a VCL type
 - **Multiple returns:** Use tuple syntax to return multiple values
 - **Automatic conversions:** INTEGER and BOOL are converted to/from STRING automatically
 - **Compound assignment:** `set req.hash += normalize(req.url);` works too
@@ -833,7 +840,7 @@ These headers are removed right after they're read, so they never reach the orig
 - Parameters and return values can be `STRING`, `INTEGER` or `BOOL`.
   `FLOAT` isn't supported, because VCL rounds it to three decimals when it becomes a string.
 - A function can't be named after a VCL keyword or builtin function, like `add`, `log`, `if`, `now` or `regsub`.
-- Parameter names ignore case, so a function can't have both `a` and `A`.
+- A function can't have parameters that only differ by case, like `a` and `A`.
 - `return(pass);` and the other VCL actions work as usual.
   Anything else after `return` is the result of the function.
 
@@ -898,23 +905,28 @@ xvcl main.xvcl -o main.vcl
 $ xvcl example.xvcl --debug
 
 [DEBUG] Processing file: example.xvcl
-[DEBUG] Pass 1: Extracting constants
-[DEBUG]   Defined constant: MAX_AGE = 3600
-[DEBUG] Pass 2: Processing includes
+[DEBUG] Starting processing of example.xvcl
+[DEBUG] Pass 0: Joining multi-line directives
+[DEBUG] Passes 1-2: Extracting constants and processing includes
+[DEBUG] Defined constant: MAX_AGE = 3600
+[DEBUG] Defined constant: BACKENDS = ['web1', 'web2', 'web3']
 [DEBUG] Pass 3: Extracting inline macros
-[DEBUG]   Defined macro: add_prefix(s)
+[DEBUG] Defined macro: add_prefix(s)
 [DEBUG] Pass 4: Extracting functions
+[DEBUG] Pass 4.5: Joining multi-line function calls
 [DEBUG] Pass 5: Processing directives and generating code
-[DEBUG]   Processing #for at line 10
+[DEBUG]   Processing #for at line 2
 [DEBUG]     Loop iterating 3 times
 [DEBUG]       Iteration 0: backend = web1
 [DEBUG]       Iteration 1: backend = web2
 [DEBUG]       Iteration 2: backend = web3
+[DEBUG]       Expanded macro add_prefix("a") -> "prefix-" + "a"
 [DEBUG] Pass 6: Generating function subroutines
+[DEBUG] Processing complete: 6 lines generated
 ✓ Compiled example.xvcl -> example.vcl
-  Constants: 1
+  Constants: 2
   Macros: 1 (add_prefix)
-  Functions: 0
+✓ Compilation complete
 ```
 
 ## Integration with Falco
@@ -984,9 +996,9 @@ jobs:
 
       - name: Install Falco
         run: |
-          wget https://github.com/ysugimoto/falco/releases/latest/download/falco_linux_amd64
-          chmod +x falco_linux_amd64
-          sudo mv falco_linux_amd64 /usr/local/bin/falco
+          wget https://github.com/ysugimoto/falco/releases/latest/download/falco-linux-amd64
+          chmod +x falco-linux-amd64
+          sudo mv falco-linux-amd64 /usr/local/bin/falco
 
       - name: Compile xvcl
         run: |
@@ -1010,12 +1022,12 @@ You can write Falco tests for your generated VCL:
 ```vcl
 // @suite: Backend routing tests
 
-// @test: Should route to correct backend
+// @scope: recv
 sub test_backend_routing {
   set req.http.Host = "web1.example.com";
-  call vcl_recv;
+  testing.call_subroutine("vcl_recv");
 
-  assert.equal(req.backend, "web1");
+  assert.equal(req.backend, web1);
 }
 ```
 
@@ -1034,7 +1046,7 @@ Makes it clear which files are xvcl source files:
 
 ```
 ✓ main.xvcl → main.vcl
-✗ main.vcl → main.vcl.processed
+✗ main.txt → main.txt.vcl
 ```
 
 ### 2. Keep constants at the top
@@ -1110,24 +1122,14 @@ vcl/
 │   └── caching.xvcl
 ```
 
-### 7. Version control both source and output
+### 7. Decide whether to version control the output
+
+You can commit both the `.xvcl` files and the generated `.vcl` files, so that changes to the output show up in reviews.
+
+Or commit only the `.xvcl` files, and compile them again when you deploy.
+In that case, ignore the generated files:
 
 ```gitignore
-# Include both in git
-*.xvcl
-*.vcl
-
-# But gitignore generated files in CI
-# (if you regenerate on deploy)
-```
-
-**Or** only version control source files and regenerate on deployment:
-
-```gitignore
-# Version control xvcl source only
-*.xvcl
-
-# Ignore generated VCL
 *.vcl
 ```
 
@@ -1188,15 +1190,19 @@ Shows exactly what xvcl is doing.
 ```vcl
 #const PORT = 8080
 
-set req.http.X-Value = "{{PROT}}";  // Typo!
+set req.http.X-Value = "{{PROT}}";
 ```
 
 **Error:**
 
 ```
-Error at main.xvcl:3:
-  Name 'PROT' is not defined
+error[expr-eval-error]: Error evaluating expression 'PROT': Name 'PROT' is not defined
   Did you mean: PORT?
+  Available: False, PORT, True, abs, enumerate, false, format, hex, int, len, max, min, range, str, true
+  --> main.xvcl:3
+    |
+   3 | set req.http.X-Value = "{{PROT}}";
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
 
 **Solution:** Check spelling. xvcl suggests similar names.
@@ -1206,9 +1212,9 @@ Error at main.xvcl:3:
 **Problem:** Malformed constant declaration.
 
 ```vcl
-#const PORT 8080        // Missing = sign
-#const = 8080           // Missing name
-#const PORT = STRING    // Missing value
+#const PORT 8080        # Missing = sign
+#const = 8080           # Missing name
+#const PORT INTEGER     # Missing value
 ```
 
 **Solution:** Use correct syntax:
@@ -1253,7 +1259,7 @@ util.xvcl includes shared.xvcl
 
 ### Error: "Cannot find included file"
 
-**Problem:** Include path is wrong or file doesn't exist.
+**Problem:** The path is wrong, the file doesn't exist, or `../` leads out of the directory it's searched in.
 
 ```vcl
 #include "includes/backends.xvcl"
@@ -1304,7 +1310,7 @@ if (is_asset(req.url.path)) {
 
 ### Function calls not working
 
-**Problem:** Function call doesn't get replaced.
+**Problem:** A function call is refused, or doesn't get replaced.
 
 ```vcl
 #def add_ints(a INTEGER, b INTEGER) -> INTEGER
@@ -1319,20 +1325,20 @@ set var.result = add_ints(5, 10);
 
 **Common causes:**
 
-1. **Missing semicolon:** Function calls must end with `;`
+1. **Unsupported call:** A call must be the whole value, and end with `;`
    ```vcl
    set var.result = add_ints(5, 10);  // ✓ Correct
-   set var.result = add_ints(5, 10)   // ✗ Won't match
+   set var.result = add_ints(5, 10)   // ✗ Error
    ```
 
 2. **Wrong number of arguments:**
    ```vcl
-   set var.result = add_ints(5);      // ✗ Expects 2 args
+   set var.result = add_ints(5);      // ✗ Error, expects 2 arguments
    ```
 
-3. **Typo in function name:**
+3. **Typo in function name:** xvcl keeps unknown calls as they are, since they could be VCL functions, so Falco reports them
    ```vcl
-   set var.result = add_int(5, 10);   // ✗ Function 'add_int' not defined
+   set var.result = add_int(5, 10);   // ✗ Not replaced
    ```
 
 ### Performance issues
@@ -1356,20 +1362,20 @@ set var.result = add_ints(5, 10);
 
 **Check the error context:**
 
-Errors show surrounding lines:
+Errors show the line they come from, and often how to fix it:
 
 ```
-Error at main.xvcl:15:
-  Invalid #for syntax: #for in range(10)
-
-  Context:
-    13: sub vcl_recv {
-    14:   // Generate backends
-  → 15:   #for in range(10)
-    16:     backend web{{i}} { ... }
-    17:   #endfor
-    18: }
+error[invalid-for]: Invalid #for syntax: #for in range(10)
+  --> main.xvcl:2
+    |
+   2 | #for in range(10)
+    | ^^^^^^^^^^^^^^^^^
+   = help: expected '#for VARIABLE in EXPRESSION'
+   = note: example: #for i in range(10)
+   = note: example: #for name, port in BACKENDS
 ```
+
+Use `--error-format json` to read them from another tool.
 
 **Enable debug mode:**
 
@@ -1396,8 +1402,8 @@ Here are complete, working examples you can use as starting points.
 **`multi-region.xvcl`:**
 
 ```vcl
-#const REGIONS = ["us-east", "us-west", "eu-west", "ap-south"]
-#const DEFAULT_REGION = "us-east"
+#const REGIONS = ["us", "eu", "asia"]
+#const DEFAULT_REGION = "us"
 
 #for region in REGIONS
 backend F_origin_{{region}} {
@@ -1459,7 +1465,7 @@ sub vcl_recv {
 #endif
 
 #if ENABLE_ANALYTICS
-  set req.http.X-Analytics-ID = uuid.generate();
+  set req.http.X-Analytics-ID = uuid.version4();
 #endif
 }
 
@@ -1580,7 +1586,7 @@ xvcl extends Fastly VCL with powerful programming constructs:
 
 - Works with Falco's full toolset
 - Standard VCL output
-- No runtime overhead
+- No runtime overhead, except for functions, which are subroutine calls
 - Easy CI/CD integration
 
 Start simple, add complexity as needed. xvcl grows with your VCL projects.

@@ -36,8 +36,8 @@ xvcl input.xvcl --debug
 #const HALF_TTL = TTL // 2           # integer division, then a comment
 ```
 
-A `#const` value is Python, so `//` there divides.
-Use `#` for comments at the end of a `#const` line.
+The values of `#const`, `#for`, `#if` and `#elif` are Python, so `//` there divides.
+Use `#` for comments at the end of these lines.
 
 ### Template Expressions
 
@@ -58,7 +58,7 @@ set req.http.X-Hex = "{{hex(PORT)}}";
 
 ```vcl
 #for variable in iterable
-#for var1, var2 in iterable   // tuple unpacking
+#for var1, var2 in iterable   # tuple unpacking
 
 // Examples:
 #for i in range(5)
@@ -95,6 +95,8 @@ set req.http.X-Hex = "{{hex(PORT)}}";
 #endif
 ```
 
+Write `#elif`, not `#else if`.
+
 ### Variables
 
 ```vcl
@@ -117,6 +119,9 @@ set req.http.X-Hex = "{{hex(PORT)}}";
 #include "includes/backends.xvcl"
 #include "shared/security.xvcl"
 ```
+
+A path can't use `../` to leave the directory it's searched in.
+Use `-I` instead.
 
 ### Inline Macros
 
@@ -179,6 +184,8 @@ Parameters and return values can be `STRING`, `INTEGER` or `BOOL`.
 `FLOAT` isn't supported, because it would be rounded to three decimals.
 
 A function can't be named after a VCL keyword or builtin function, like `add`, `log`, `if` or `regsub`.
+
+A function can't have parameters that only differ by case, like `a` and `A`.
 
 ## Supported Types
 

@@ -55,13 +55,13 @@
 
                     <div class="hero-features">
                         <div class="hero-feature">
-                            <span>Zero runtime overhead - compiles to standard VCL</span>
+                            <span>Compiles to standard VCL, nothing extra to run</span>
                         </div>
                         <div class="hero-feature">
                             <span>Reduces boilerplate with loops and macros</span>
                         </div>
                         <div class="hero-feature">
-                            <span>Type-safe functions with automatic parameter passing</span>
+                            <span>Typed functions with automatic parameter passing</span>
                         </div>
                     </div>
 
@@ -175,7 +175,7 @@ set req.url = normalize(req.url);</code></pre>
                         <h3>Inline Macros</h3>
                         <p>Zero-overhead text substitution for simple expressions. Expands inline without function call overhead.</p>
                         <pre><code class="language-c">#inline is_mobile(ua)
-regsuball(ua, "(?i)mobile|android", "")
+ua ~ "(?i)mobile|android"
 #endinline</code></pre>
                     </div>
 
@@ -214,9 +214,13 @@ regsuball(ua, "(?i)mobile|android", "")
                         <h3>Structured Diagnostics</h3>
                         <p>Errors include rule IDs, source provenance across includes, actionable help text, and suggestions. Machine-parseable JSON output for CI and editor integration.</p>
                         <pre><code class="language-bash">error[const-redefined]: Constant 'PORT' is already defined
- --> config.xvcl:5
-  |  included from main.xvcl:2
-  = help: Remove duplicate or rename</code></pre>
+  --> /src/config.xvcl:5
+    |
+   5 | #const PORT = 8080
+    | ^^^^^^^^^^^^^^^^^^
+   = help: rename this constant or remove the duplicate
+   = note: previously defined as 80 at /src/config.xvcl:3
+   = note: included from main.xvcl:1</code></pre>
                     </div>
                 </div>
             </div>
@@ -233,7 +237,7 @@ regsuball(ua, "(?i)mobile|android", "")
                     <div class="code-comparison-horizontal">
                         <div class="code-pane">
                             <div class="code-label">xvcl Source</div>
-                            <pre><code class="language-c">#const REGIONS = ["us_east", "us_west", "eu_central", "ap_southeast"]
+                            <pre><code class="language-c">#const REGIONS = ["us", "eu", "asia", "africa"]
 
 #for region in REGIONS
 backend origin_{{region}} {
@@ -246,19 +250,19 @@ backend origin_{{region}} {
                         </div>
                         <div class="code-pane">
                             <div class="code-label">Generated VCL</div>
-                            <pre><code class="language-c">backend origin_us_east {
-  .host = "us_east.api.example.com";
+                            <pre><code class="language-c">backend origin_us {
+  .host = "us.api.example.com";
   .port = "443";
   .ssl = true;
   .connect_timeout = 5s;
 }
-backend origin_us_west {
-  .host = "us_west.api.example.com";
+backend origin_eu {
+  .host = "eu.api.example.com";
   .port = "443";
   .ssl = true;
   .connect_timeout = 5s;
 }
-// ... eu_central, ap_southeast</code></pre>
+// ... asia, africa</code></pre>
                         </div>
                     </div>
                 </div>
@@ -288,6 +292,7 @@ sub vcl_hash {
   set req.http.X-Func-cache_key-user = req.http.User-ID;
   call cache_key;
   set var.key = req.http.X-Func-cache_key-Return;
+  unset req.http.X-Func-cache_key-Return;
   set req.hash += var.key;
 }
 

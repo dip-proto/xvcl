@@ -2858,7 +2858,9 @@ Example:
     )
 
     parser.add_argument("input", help="Input XVCL file")
-    parser.add_argument("-o", "--output", help="Output VCL file (default: removes .xvcl extension)")
+    parser.add_argument(
+        "-o", "--output", help="Output VCL file (default: replaces .xvcl with .vcl)"
+    )
     parser.add_argument(
         "-I",
         "--include",
